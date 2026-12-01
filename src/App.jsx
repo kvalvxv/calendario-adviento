@@ -50,20 +50,11 @@ async function saveImageToDevice(media, day, position) {
   const response = await fetch(media.signedUrl);
   if (!response.ok) throw new Error('No se pudo descargar la imagen.');
   const blob = await response.blob();
-  const suffix = media.storage_path?.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
+  const storedName = media.storage_path?.split('/').pop() || '';
+  const pathSuffix = storedName.match(/\.([a-z0-9]+)$/i)?.[1]?.toLowerCase();
+  const mimeSuffix = ({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/heic': 'heic', 'image/heif': 'heif' })[media.mime_type];
+  const suffix = pathSuffix || mimeSuffix || 'jpg';
   const filename = `recuerdo-dia-${String(day).padStart(2, '0')}-${String(position + 1).padStart(2, '0')}.${suffix}`;
-  const type = blob.type || media.mime_type || 'image/jpeg';
-  const file = typeof File === 'undefined' ? null : new File([blob], filename, { type });
-
-  if (file && navigator.share && navigator.canShare?.({ files: [file] })) {
-    try {
-      await navigator.share({ files: [file], title: 'Un recuerdo especial' });
-      return 'shared';
-    } catch (error) {
-      if (error?.name === 'AbortError') throw error;
-    }
-  }
-
   const objectUrl = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = objectUrl;
@@ -72,7 +63,7 @@ async function saveImageToDevice(media, day, position) {
   document.body.append(link);
   link.click();
   link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
   return 'downloaded';
 }
 
@@ -85,10 +76,10 @@ function GiftRevealModal({ gift, opened, media = [], mediaLoading = false, media
     setSavingImagePosition(position);
     setSaveFeedback('');
     try {
-      const result = await saveImageToDevice(item, gift.day, position);
-      setSaveFeedback(result === 'shared' ? 'Imagen lista para guardar desde el menú del teléfono.' : 'Descarga iniciada; busca la imagen en Descargas.');
+      await saveImageToDevice(item, gift.day, position);
+      setSaveFeedback('Descarga iniciada; revisa Descargas o Archivos en tu teléfono.');
     } catch (error) {
-      if (error?.name !== 'AbortError') setSaveFeedback('No se pudo guardar la imagen. Inténtalo de nuevo.');
+      setSaveFeedback('No se pudo descargar la imagen. Inténtalo de nuevo.');
     } finally {
       setSavingImagePosition(null);
     }
@@ -107,7 +98,7 @@ function GiftRevealModal({ gift, opened, media = [], mediaLoading = false, media
       {mediaError && <p className="error-message" role="alert">{mediaError}</p>}
       {opened && media.length > 0 && <div className="gift-media">{media.map((item, index) => item.media_type === 'video'
         ? <video key={item.id} src={item.signedUrl} controls playsInline preload="metadata"/>
-        : <div className="gift-media-item" key={item.id}><img src={item.signedUrl} alt="Un recuerdo especial" loading="lazy"/><button type="button" className="save-image-button" onClick={() => saveImage(item, index)} disabled={savingImagePosition === index}><Download size={14}/>{savingImagePosition === index ? 'Preparando…' : 'Guardar en galería'}</button></div>)}</div>}
+        : <div className="gift-media-item" key={item.id}><img src={item.signedUrl} alt="Un recuerdo especial" loading="lazy"/><button type="button" className="save-image-button" onClick={() => saveImage(item, index)} disabled={savingImagePosition === index}><Download size={14}/>{savingImagePosition === index ? 'Preparando…' : 'Descargar imagen'}</button></div>)}</div>}
       {saveFeedback && <p className="media-save-feedback" role="status">{saveFeedback}</p>}
     </section>
   </div>;

@@ -4,6 +4,16 @@ Calendario de adviento hecho con React + Vite, con una vista pública para ella 
 
 **Publicación actual:** [calendario-adviento-coral.vercel.app](https://calendario-adviento-coral.vercel.app). El panel privado está en `/admin`; su acceso está protegido con Supabase Auth.
 
+## Cambiar y publicar
+
+El código está en [GitHub](https://github.com/kvalvxv/calendario-adviento), en la rama `main`. Después de editarlo, guarda los cambios con Git y súbelos a esa rama; Vercel construye la versión nueva y actualiza el sitio automáticamente.
+
+```bash
+git add .
+git commit -m "Describe el cambio"
+git push origin main
+```
+
 ## Boceto e idea visual
 
 ```text

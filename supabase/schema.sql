@@ -45,8 +45,8 @@ on public.advent_gifts for select to anon, authenticated
 using (
   private.is_calendar_admin()
   or (
-    extract(month from now() at time zone 'America/Los_Angeles') = 12
-    and day <= extract(day from now() at time zone 'America/Los_Angeles')::integer
+    extract(month from now() at time zone 'America/Bogota') = 12
+    and day <= extract(day from now() at time zone 'America/Bogota')::integer
   )
 );
 create policy "admins manage surprises"

@@ -38,12 +38,23 @@ if (supabase) {
     recoveryEventSubscribers.forEach(subscriber => subscriber());
   });
 }
-const pacificDate = new Intl.DateTimeFormat('en-US', {
-  timeZone: 'America/Los_Angeles', month: 'numeric', day: 'numeric',
-}).formatToParts(new Date());
-const pacificMonth = Number(pacificDate.find(part => part.type === 'month')?.value);
-const currentDay = pacificMonth === 12 ? Number(pacificDate.find(part => part.type === 'day')?.value) : 0;
+//const pacificDate = new Intl.DateTimeFormat('en-US', {
+//  timeZone: 'America/Bogota', month: 'numeric', day: 'numeric',
+//}).formatToParts(new Date());
+//const pacificMonth = Number(pacificDate.find(part => part.type === 'month')?.value);
+//const currentDay = pacificMonth === 12 ? Number(pacificDate.find(part => part.type === 'day')?.value) : 0;
 
+function getBogotaCurrentDay () {
+  const parts = new Intl.DateTimeFormat('en-Us', {
+    timeZone: 'America/Bogota',
+    month: 'numeric',
+    day: 'numeric',
+  }).formatToParts(new Date());
+  const month = Number(parts.find(part => part.type === 'month')?.value);
+  const day = Number(parts.find(part => part.type === 'day')?.value);
+
+  return month === 12 ? day : 0;
+}
 function Notice({ text }) { return text ? <div className="toast"><Check size={15}/>{text}</div> : null; }
 
 async function saveImageToDevice(media, day, position) {
@@ -119,13 +130,23 @@ function PublicCalendar() {
   const [openedMedia, setOpenedMedia] = useState([]);
   const [mediaLoading, setMediaLoading] = useState(false);
   const [notice, setNotice] = useState('');
+  const [currentDay, setCurrentDay] = useState(getBogotaCurrentDay);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setCurrentDay(getBogotaCurrentDay());
+
+    }, 15_000);
+
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (!supabase || !currentDay) return;
     supabase.from('advent_gifts').select('day,title,note,kind').lte('day', currentDay).then(({ data, error }) => {
       if (!error && data) setGifts(Object.fromEntries(data.map(row => [row.day, row])));
     });
-  }, []);
+  }, [currentDay]);
 
   const openDoor = (day) => {
     if (!currentDay || day > currentDay) {

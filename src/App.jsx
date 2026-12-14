@@ -217,7 +217,12 @@ function PublicCalendar() {
     const channel = supabase.channel('public-advent-gifts')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'advent_gifts' }, loadGifts)
       .subscribe();
-    return () => { active = false; supabase.removeChannel(channel); };
+    const refreshTimer = window.setInterval(loadGifts, 15_000);
+    return () => {
+      active = false;
+      window.clearInterval(refreshTimer);
+      supabase.removeChannel(channel);
+    };
   }, [currentDay]);
 
   const activateRecipientNotifications = async () => {

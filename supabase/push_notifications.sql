@@ -55,7 +55,6 @@ using (role = 'admin' and created_by = auth.uid() and private.is_calendar_admin(
 
 -- Notification event records are private to the Edge Function's service-role client.
 revoke all on public.advent_notification_events from anon, authenticated;
-revoke all on public.advent_push_subscriptions from anon;
 grant usage on schema public to anon, authenticated;
 
 commit;

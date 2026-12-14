@@ -153,7 +153,7 @@ Con Supabase CLI vinculado al proyecto correcto:
 supabase functions deploy send-advent-notification
 ```
 
-La función valida la sesión de administrador para avisos de publicación. El recordatorio programado usa la clave `service_role` desde Vault y nunca desde React.
+La función valida la sesión de administrador para avisos de publicación. La configuración de Supabase deja la validación JWT del gateway desactivada solo para esta función; la propia función comprueba que cada petición venga de un administrador autenticado o de la clave secreta guardada en Vault. El recordatorio programado usa la clave `service_role` desde Vault y nunca desde React.
 
 ### 4. Programar el recordatorio de medianoche
 

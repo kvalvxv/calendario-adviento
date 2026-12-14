@@ -123,27 +123,28 @@ La migración crea las tablas de suscripciones y de eventos enviados. No modific
 
 ### 2. Generar claves VAPID
 
-En una terminal local ejecuta:
+En una terminal con Deno instalado ejecuta:
 
 ```bash
-npx web-push generate-vapid-keys
+deno run https://raw.githubusercontent.com/negrel/webpush/master/cmd/generate-vapid-keys.ts
 ```
 
-Guarda las dos claves generadas. La clave privada nunca debe llegar al navegador, al repositorio ni a una variable `VITE_*`.
+El comando imprime un JSON con las claves VAPID en formato JWK y, por separado, una cadena llamada `application server key`. Guarda el JSON completo para el servidor y usa la cadena `application server key` como clave pública del navegador. Genera las claves una sola vez y conserva las mismas para todos los dispositivos.
 
 Configura estos secretos para la Edge Function:
 
 ```bash
-supabase secrets set VAPID_PUBLIC_KEY="TU_CLAVE_PUBLICA"
-supabase secrets set VAPID_PRIVATE_KEY="TU_CLAVE_PRIVADA"
+supabase secrets set VAPID_KEYS='{"publicKey":{...},"privateKey":{...}}'
 supabase secrets set VAPID_SUBJECT="mailto:TU_CORREO"
 ```
 
+Reemplaza el valor de ejemplo por el JSON completo generado (con comillas simples alrededor del JSON en la terminal).
+
 En Vercel → Settings → Environment Variables, añade:
 
-- `VITE_VAPID_PUBLIC_KEY`: la misma clave pública VAPID.
+- `VITE_VAPID_PUBLIC_KEY`: la cadena `application server key` que imprimió el comando.
 
-La clave pública puede estar en el frontend; la privada no.
+El JSON JWK completo, que incluye la clave privada, solo se guarda como secreto en Supabase. No lo subas al repositorio ni lo pongas en una variable `VITE_*`.
 
 ### 3. Desplegar la Edge Function
 

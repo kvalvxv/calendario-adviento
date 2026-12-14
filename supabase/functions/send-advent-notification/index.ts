@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
-import webpush from "npm:web-push@3.6.7";
+import * as webpush from "jsr:@negrel/webpush@0.5.0";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -31,17 +31,22 @@ Deno.serve(async request => {
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-    const vapidPublicKey = Deno.env.get("VAPID_PUBLIC_KEY")!;
-    const vapidPrivateKey = Deno.env.get("VAPID_PRIVATE_KEY")!;
+    const vapidKeysJson = Deno.env.get("VAPID_KEYS")!;
     const vapidSubject = Deno.env.get("VAPID_SUBJECT") || "mailto:admin@example.com";
 
-    if (!supabaseUrl || !serviceRoleKey || !vapidPublicKey || !vapidPrivateKey) {
+    if (!supabaseUrl || !serviceRoleKey || !vapidKeysJson) {
       return json({ error: "Missing server notification configuration" }, 500);
     }
 
     const authorization = request.headers.get("Authorization") || "";
     const token = authorization.replace(/^Bearer\s+/i, "");
     if (!token) return json({ error: "Unauthorized" }, 401);
+
+    const vapidKeys = await webpush.importVapidKeys(JSON.parse(vapidKeysJson));
+    const appServer = await webpush.ApplicationServer.new({
+      contactInformation: vapidSubject,
+      vapidKeys,
+    });
 
     const supabase = createClient(supabaseUrl, serviceRoleKey, {
       auth: { persistSession: false, autoRefreshToken: false },
@@ -114,8 +119,6 @@ Deno.serve(async request => {
     }
     if (claimError) return json({ error: "Could not register notification event" }, 500);
 
-    webpush.setVapidDetails(vapidSubject, vapidPublicKey, vapidPrivateKey);
-
     const notification = giftReady
       ? {
           title: "Tu sorpresa de hoy ya está lista ❤️",
@@ -132,16 +135,13 @@ Deno.serve(async request => {
 
     const results = await Promise.allSettled(subscriptions.map(async subscription => {
       try {
-        await webpush.sendNotification(
-          {
-            endpoint: subscription.endpoint,
-            keys: { p256dh: subscription.p256dh, auth: subscription.auth },
-          },
-          JSON.stringify(notification),
-        );
+        const pushSubscriber = appServer.subscribe({
+          endpoint: subscription.endpoint,
+          keys: { p256dh: subscription.p256dh, auth: subscription.auth },
+        });
+        await pushSubscriber.pushTextMessage(JSON.stringify(notification), { ttl: 60 * 60 });
       } catch (error) {
-        const statusCode = (error as { statusCode?: number })?.statusCode;
-        if (statusCode === 404 || statusCode === 410) {
+        if (error instanceof webpush.PushMessageError && error.isGone()) {
           await supabase.from("advent_push_subscriptions").delete().eq("id", subscription.id);
         }
         throw error;

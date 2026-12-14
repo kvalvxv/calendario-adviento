@@ -32,9 +32,9 @@ Deno.serve(async request => {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const vapidKeysJson = Deno.env.get("VAPID_KEYS")!;
-    const vapidSubject = Deno.env.get("VAPID_SUBJECT") || "mailto:admin@example.com";
+    const vapidSubject = Deno.env.get("VAPID_SUBJECT")!;
 
-    if (!supabaseUrl || !serviceRoleKey || !vapidKeysJson) {
+    if (!supabaseUrl || !serviceRoleKey || !vapidKeysJson || !vapidSubject) {
       return json({ error: "Missing server notification configuration" }, 500);
     }
 

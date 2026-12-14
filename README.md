@@ -170,7 +170,7 @@ Luego ejecuta `supabase/schedule_advent_notifications.sql` en SQL Editor. El cro
 
 1. Despliega la rama y abre el calendario desde el dispositivo de Xiomara.
 2. Pulsa **Activar notificaciones de sorpresas** y acepta el permiso.
-3. Entra a `/admin) desde tu dispositivo, inicia sesión y pulsa **Activar mis recordatorios**.
+3. Entra a `/admin` desde tu dispositivo, inicia sesión y pulsa **Activar mis recordatorios**.
 4. Mantén los permisos del navegador activos.
 
 En iPhone/iPad, primero añade la página a la pantalla de inicio y ábrela desde ese icono; después activa las notificaciones desde la aplicación instalada. En Android y escritorio, usa un navegador compatible y permite las notificaciones del sitio.

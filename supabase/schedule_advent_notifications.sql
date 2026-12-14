@@ -27,6 +27,11 @@ select cron.schedule(
         select decrypted_secret
         from vault.decrypted_secrets
         where name = 'advent_service_role_key'
+      ),
+      'apikey', (
+        select decrypted_secret
+        from vault.decrypted_secrets
+        where name = 'advent_service_role_key'
       )
     ),
     body := jsonb_build_object('mode', 'daily')

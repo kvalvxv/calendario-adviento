@@ -1,0 +1,3 @@
+[functions.send-advent-notification]
+# The function performs its own authorization: admin JWT validation or exact server-secret match.
+verify_jwt = false

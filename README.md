@@ -100,3 +100,86 @@ El script anterior para solo cambiar una contraseña sigue disponible como `npm 
 - La configuración de Vercel incluye la ruta `/admin`.
 
 Este proyecto ya está enlazado a `kvalvxvs-projects/calendario-adviento`. Las variables `VITE_SUPABASE_URL` y `VITE_SUPABASE_PUBLISHABLE_KEY` están configuradas en Vercel para Preview y Production. Para publicar cambios desde esta carpeta, ejecuta `vercel --prod`.
+
+
+## Notificaciones push y calendario instalable
+
+La rama `feat/push-notifications` incorpora notificaciones web push para dos destinatarios:
+
+- **Xiomara (calendario público):** recibe un aviso cuando el regalo del día está listo. Si lo publicas después de medianoche, el aviso se intenta enviar al guardar.
+- **Administrador (`/admin`):** recibe un recordatorio a las **00:05, hora de Colombia**, cuando el regalo del día aún no tiene título.
+
+Los avisos se envían una sola vez por día y tipo de evento. La aplicación también registra un Service Worker y un manifiesto para poder instalarse como aplicación web.
+
+### 1. Ejecutar la migración de Supabase
+
+En Supabase → SQL Editor, ejecuta:
+
+1. `supabase/push_notifications.sql`
+2. Configura los secretos VAPID como se explica abajo.
+3. Ejecuta `supabase/schedule_advent_notifications.sql` después de guardar los secretos de Vault.
+
+La migración crea las tablas de suscripciones y de eventos enviados. No modifica ni elimina los regalos existentes.
+
+### 2. Generar claves VAPID
+
+En una terminal local ejecuta:
+
+```bash
+npx web-push generate-vapid-keys
+```
+
+Guarda las dos claves generadas. La clave privada nunca debe llegar al navegador, al repositorio ni a una variable `VITE_*`.
+
+Configura estos secretos para la Edge Function:
+
+```bash
+supabase secrets set VAPID_PUBLIC_KEY="TU_CLAVE_PUBLICA"
+supabase secrets set VAPID_PRIVATE_KEY="TU_CLAVE_PRIVADA"
+supabase secrets set VAPID_SUBJECT="mailto:TU_CORREO"
+```
+
+En Vercel → Settings → Environment Variables, añade:
+
+- `VITE_VAPID_PUBLIC_KEY`: la misma clave pública VAPID.
+
+La clave pública puede estar en el frontend; la privada no.
+
+### 3. Desplegar la Edge Function
+
+Con Supabase CLI vinculado al proyecto correcto:
+
+```bash
+supabase functions deploy send-advent-notification
+```
+
+La función valida la sesión de administrador para avisos de publicación. El recordatorio programado usa la clave `service_role` desde Vault y nunca desde React.
+
+### 4. Programar el recordatorio de medianoche
+
+En Supabase → Project Settings → Vault, crea estos dos secretos:
+
+- `advent_project_url`: URL del proyecto, por ejemplo `https://TU_REF.supabase.co`.
+- `advent_service_role_key`: clave `service_role` del proyecto.
+
+No guardes esta clave en Vercel ni en el código del navegador.
+
+Luego ejecuta `supabase/schedule_advent_notifications.sql` en SQL Editor. El cron corre a las **05:05 UTC**, equivalente a las **00:05 en Colombia (America/Bogota)** durante diciembre. La función ignora fechas fuera de los días 1 al 24.
+
+### 5. Activar notificaciones en cada dispositivo
+
+1. Despliega la rama y abre el calendario desde el dispositivo de Xiomara.
+2. Pulsa **Activar notificaciones de sorpresas** y acepta el permiso.
+3. Entra a `/admin) desde tu dispositivo, inicia sesión y pulsa **Activar mis recordatorios**.
+4. Mantén los permisos del navegador activos.
+
+En iPhone/iPad, primero añade la página a la pantalla de inicio y ábrela desde ese icono; después activa las notificaciones desde la aplicación instalada. En Android y escritorio, usa un navegador compatible y permite las notificaciones del sitio.
+
+### Consideraciones
+
+- Un navegador/dispositivo debe suscribirse por separado.
+- El recordatorio de las 00:05 solo se puede entregar si el administrador activó previamente las notificaciones en ese dispositivo.
+- La notificación a Xiomara se envía al publicar un regalo que ya corresponde a hoy o a un día anterior. Los regalos futuros esperan a su medianoche.
+- Para considerar un regalo listo, se exige un título no vacío.
+- La tabla de eventos evita repetir notificaciones del mismo tipo para el mismo día.
+- Las notificaciones web dependen de permisos, conectividad y compatibilidad del navegador; no son SMS ni garantizan entrega si el sistema operativo restringe la aplicación.

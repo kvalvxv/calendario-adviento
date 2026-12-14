@@ -17,6 +17,69 @@ const config = import.meta.env;
 const supabase = config.VITE_SUPABASE_URL && config.VITE_SUPABASE_PUBLISHABLE_KEY
   ? createClient(config.VITE_SUPABASE_URL, config.VITE_SUPABASE_PUBLISHABLE_KEY)
   : null;
+
+const VAPID_PUBLIC_KEY = config.VITE_VAPID_PUBLIC_KEY || '';
+
+function urlBase64ToUint8Array(value) {
+  const padding = '='.repeat((4 - value.length % 4) % 4);
+  const base64 = (value + padding).replace(/-/g, '+').replace(/_/g, '/');
+  return Uint8Array.from(window.atob(base64), char => char.charCodeAt(0));
+}
+
+async function enablePushNotifications(role, userId = null) {
+  if (!supabase) throw new Error('Supabase no está configurado.');
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    throw new Error('Este navegador no admite notificaciones web push.');
+  }
+  if (!VAPID_PUBLIC_KEY) throw new Error('Falta configurar VITE_VAPID_PUBLIC_KEY en el despliegue.');
+  if (Notification.permission === 'denied') {
+    throw new Error('Las notificaciones están bloqueadas en el navegador. Actívalas desde los ajustes del sitio.');
+  }
+  const permission = Notification.permission === 'granted'
+    ? 'granted'
+    : await Notification.requestPermission();
+  if (permission !== 'granted') throw new Error('No se concedió permiso para enviar notificaciones.');
+
+  const registration = await navigator.serviceWorker.register('/sw.js');
+  await navigator.serviceWorker.ready;
+  let subscription = await registration.pushManager.getSubscription();
+  if (!subscription) {
+    subscription = await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
+    });
+  }
+
+  const json = subscription.toJSON();
+  const endpoint = json.endpoint;
+  const roleFilter = role === 'admin' ? 'admin' : 'recipient';
+  let removeQuery = supabase.from('advent_push_subscriptions').delete()
+    .eq('endpoint', endpoint).eq('role', roleFilter);
+  if (roleFilter === 'admin' && userId) removeQuery = removeQuery.eq('created_by', userId);
+  const { error: removeError } = await removeQuery;
+  if (removeError) throw removeError;
+
+  const { error } = await supabase.from('advent_push_subscriptions').insert({
+    role: roleFilter,
+    endpoint,
+    p256dh: json.keys?.p256dh,
+    auth: json.keys?.auth,
+    created_by: roleFilter === 'admin' ? userId : null,
+  });
+  if (error) throw error;
+  return subscription;
+}
+
+async function notifyGiftPublished(day) {
+  if (!supabase) return;
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session?.access_token) return;
+  const { error } = await supabase.functions.invoke('send-advent-notification', {
+    body: { mode: 'publish', day },
+  });
+  if (error) console.error('No se pudo enviar la notificación del regalo:', error);
+}
+
 function hasPasswordRecoveryCallback() {
   const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
   const searchParams = new URLSearchParams(window.location.search);
@@ -130,6 +193,8 @@ function PublicCalendar() {
   const [openedMedia, setOpenedMedia] = useState([]);
   const [mediaLoading, setMediaLoading] = useState(false);
   const [notice, setNotice] = useState('');
+  const [pushStatus, setPushStatus] = useState('');
+  const [pushBusy, setPushBusy] = useState(false);
   const [currentDay, setCurrentDay] = useState(getBogotaCurrentDay);
 
   useEffect(() => {
@@ -142,11 +207,28 @@ function PublicCalendar() {
   }, []);
 
   useEffect(() => {
-    if (!supabase || !currentDay) return;
-    supabase.from('advent_gifts').select('day,title,note,kind').lte('day', currentDay).then(({ data, error }) => {
-      if (!error && data) setGifts(Object.fromEntries(data.map(row => [row.day, row])));
-    });
+    if (!supabase || !currentDay) return undefined;
+    let active = true;
+    const loadGifts = async () => {
+      const { data, error } = await supabase.from('advent_gifts').select('day,title,note,kind').lte('day', currentDay);
+      if (active && !error && data) setGifts(Object.fromEntries(data.map(row => [row.day, row])));
+    };
+    loadGifts();
+    const channel = supabase.channel('public-advent-gifts')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'advent_gifts' }, loadGifts)
+      .subscribe();
+    return () => { active = false; supabase.removeChannel(channel); };
   }, [currentDay]);
+
+  const activateRecipientNotifications = async () => {
+    setPushBusy(true); setPushStatus('');
+    try {
+      await enablePushNotifications('recipient');
+      setPushStatus('¡Listo! Recibirás un aviso cuando haya una nueva sorpresa. ❤️');
+    } catch (error) {
+      setPushStatus(error.message || 'No se pudieron activar las notificaciones.');
+    } finally { setPushBusy(false); }
+  };
 
   const openDoor = (day) => {
     if (!currentDay || day > currentDay) {
@@ -154,7 +236,12 @@ function PublicCalendar() {
       setTimeout(() => setNotice(''), 2200);
       return;
     }
-    setSelected(gifts[day] || { day, title: '', note: '', kind: 'sorpresa' });
+    if (!gifts[day]?.title?.trim()) {
+      setNotice('Esta sorpresa todavía se está preparando. Vuelve pronto ❤️');
+      setTimeout(() => setNotice(''), 2600);
+      return;
+    }
+    setSelected(gifts[day]);
     setOpened(false);
     setOpenedMedia([]);
   };
@@ -177,8 +264,11 @@ function PublicCalendar() {
     <header className="topbar"><a className="brand" href="/"><span className="brand-icon"><Heart size={16} fill="currentColor"/></span> PARA NOSOTROS</a><a className="admin-link" href="/admin" aria-label="Administrar calendario"><LockKeyhole size={15}/></a></header>
     <section className="hero"><div className="eyebrow"><Sparkles size={14}/> DICIEMBRE, A NUESTRA MANERA <Sparkles size={14}/></div><h1>24 días,<br/><em>24 razones</em><br/>para sonreír.</h1><p className="intro">Un pequeño detalle cada día, hasta que llegue la Navidad.<br/>Hecho con mucho cariño, especialmente para ti.</p><div className="signature">con amor <Heart size={13} fill="currentColor"/></div></section>
     <section className="calendar-section"><div className="section-heading"><div><span className="kicker">TU CUENTA ATRÁS</span><h2>Abre una sorpresa</h2></div><span className="little-heart"><Heart size={17} fill="currentColor"/></span></div>
+      <button type="button" className="text-button" onClick={activateRecipientNotifications} disabled={pushBusy}>{pushBusy ? 'Activando avisos…' : 'Activar notificaciones de sorpresas' } <Heart size={14}/></button>
+      {pushStatus && <p className="media-save-feedback" role="status">{pushStatus}</p>}
       <div className="calendar-grid">{DAYS.map((item, i) => {
-        const unlocked = currentDay > 0 && item.day <= currentDay;
+        const dateReleased = currentDay > 0 && item.day <= currentDay;
+        const unlocked = dateReleased && Boolean(gifts[item.day]?.title?.trim());
         return <button key={item.day} className={`door door-${(i % 4) + 1} ${!unlocked ? 'locked' : ''}`} onClick={() => openDoor(item.day)} aria-label={`Día ${item.day}`}>
           <span className="door-spark">{i % 3 === 0 ? '✳' : i % 3 === 1 ? '✦' : '·'}</span><span className="door-num">{String(item.day).padStart(2, '0')}</span><span className="door-bottom">{unlocked ? <Gift size={13}/> : <LockKeyhole size={12}/>}</span>
         </button>;
@@ -189,6 +279,26 @@ function PublicCalendar() {
     <Notice text={notice}/>
     {selected && <GiftRevealModal gift={selected} opened={opened} media={openedMedia} mediaLoading={mediaLoading} onReveal={revealGift} onClose={() => setSelected(null)}/>}
   </main>;
+}
+
+function AdminPushSetup({ session }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const activate = async () => {
+    setBusy(true); setMessage('');
+    try {
+      await enablePushNotifications('admin', session.user.id);
+      setMessage('Este dispositivo recibirá un recordatorio a las 00:05 si falta el regalo del día.');
+    } catch (error) {
+      setMessage(error.message || 'No se pudieron activar los recordatorios.');
+    } finally { setBusy(false); }
+  };
+  return <div className="setup-card">
+    <h2>Recordatorios para ti</h2>
+    <p>Activa las notificaciones en este dispositivo. Si a las 00:05 falta el regalo del día, te avisaré.</p>
+    <button type="button" className="text-button" onClick={activate} disabled={busy}>{busy ? 'Activando…' : 'Activar mis recordatorios'} <LockKeyhole size={14}/></button>
+    {message && <p className="media-save-feedback" role="status">{message}</p>}
+  </div>;
 }
 
 function AdminPage({ startRecovery = false }) {
@@ -415,6 +525,9 @@ function AdminPage({ startRecovery = false }) {
         if (metadataError) throw metadataError;
       }
       setDays(previous => previous.map(day => day.day === selected.day ? { ...day, ...record } : day));
+      if (record.title && selected.day <= getBogotaCurrentDay()) {
+        void notifyGiftPublished(selected.day);
+      }
       setSelected(null); setSelectedFiles([]); setSavedMedia([]);
       setNotice('Sorpresa guardada'); setTimeout(() => setNotice(''), 2200);
     } catch (uploadError) {
@@ -448,6 +561,7 @@ function AdminPage({ startRecovery = false }) {
       {!recoveryMode && authState === 'denied' && <div className="setup-card"><LockKeyhole size={19}/><h2>Esta cuenta no tiene acceso de administrador</h2><p>Inicia sesión con la cuenta autorizada en Supabase. Las sorpresas siguen protegidas.</p><button className="text-button" onClick={logout}>Cerrar sesión</button></div>}
       {!recoveryMode && authState === 'ready' && <>
         <div className="admin-stats"><div><span className="stat-value">{readyCount}<small> / 24</small></span><span className="stat-label">sorpresas preparadas</span></div><span className="stat-divider"/><div><span className="stat-value">{24 - readyCount}<small> / 24</small></span><span className="stat-label">días por preparar</span></div></div>
+        <AdminPushSetup session={session} />
         {error && <p className="error-message admin-error">{error}</p>}
         <div className="admin-day-list">{days.map(day => <div key={day.day} className={`admin-day ${day.title.trim() ? 'complete' : ''}`}>
           <button type="button" className="admin-day-edit" onClick={() => editDay(day)}><span className="admin-day-number">{String(day.day).padStart(2, '0')}</span><span className="admin-day-copy"><b>{day.title || 'Añadir sorpresa'}</b><small>{day.title ? (day.kind === 'plan' ? 'Cita o plan' : day.kind === 'carta' ? 'Carta' : day.kind === 'detalle' ? 'Detalle' : 'Sorpresa lista') : 'Todavía vacía'}</small></span><Pencil size={15}/></button>
@@ -464,6 +578,11 @@ function AdminPage({ startRecovery = false }) {
 
 export default function App() {
   const [recoveryEvent, setRecoveryEvent] = useState(() => recoveryEventObserved || hasPasswordRecoveryCallback());
+  useEffect(() => {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(error => console.error('No se pudo registrar el service worker:', error));
+    }
+  }, []);
   useEffect(() => {
     const onRecovery = () => setRecoveryEvent(true);
     recoveryEventSubscribers.add(onRecovery);
